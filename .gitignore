@@ -1,0 +1,12 @@
+# ESP-IDF 建置產物
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+dependencies.lock
+
+# Python 虛擬環境（esptool）
+.venv/
+
+# 擷取檔 / 暫存
+*.bin
