@@ -10,5 +10,6 @@ idf_component_register(
         "l07_pointers.c"
         "l08_structs.c"
         "l09_memory.c"
+        "l10_rgb.c"
     INCLUDE_DIRS "."
 )

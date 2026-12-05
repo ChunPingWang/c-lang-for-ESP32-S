@@ -55,9 +55,12 @@ ESP-IDF 專用標頭：
 | `<string.h>` | `strlen` 等字串函式 | L06 |
 | `freertos/FreeRTOS.h`、`freertos/task.h` | `vTaskDelay` 延遲、讓出 CPU | main |
 | `esp_heap_caps.h` | 查詢剩餘堆積記憶體 | L09 |
+| `led_strip.h` | 板載 RGB LED（WS2812）驅動 | L10 |
 
 > 前三個是你在 PC 上寫 C 也會用到的**標準函式庫**，語法完全相同。
-> 後兩個是因為「跑在微控制器上」才需要的環境相關 API。
+> `freertos`、`esp_heap_caps` 是「跑在微控制器上」才需要的環境相關 API。
+> `led_strip` 則是第三方元件，會由 ESP 元件管理員依 `main/idf_component.yml` 自動下載
+> （第一次 `idf.py build` 需連網）。
 
 ### 1.5 權限設定（一次即可）
 
@@ -91,12 +94,13 @@ c-lang-for-ESP32-S/
 ├── CMakeLists.txt            # 專案最上層建置檔
 ├── main/
 │   ├── CMakeLists.txt        # 列出所有要編譯的 .c 檔
+│   ├── idf_component.yml     # 宣告第三方相依元件（led_strip，第 10 課用）
 │   ├── lessons.h             # 所有課程函式的宣告
 │   ├── main.c                # 進入點 app_main()，依序執行每一課
 │   ├── l01_hello.c           # 第 1 課
 │   ├── l02_arithmetic.c      # 第 2 課
-│   ├── ...                   # 第 3~8 課
-│   └── l09_memory.c          # 第 9 課
+│   ├── ...                   # 第 3~9 課
+│   └── l10_rgb.c             # 第 10 課（硬體範例）
 └── README.md                 # 本文件
 ```
 
@@ -148,7 +152,84 @@ void app_main(void)
 
 ---
 
-## 5. 課程與實測結果
+## 5. 開發與除錯流程
+
+### 5.1 開發循環（edit → build → flash → observe）
+
+寫 C 程式在板子上跑，基本上就是這個反覆循環：
+
+```
+修改 .c 原始碼  →  idf.py build  →  idf.py flash  →  看序列埠輸出/板子行為  →  再修改
+```
+
+常用的 `idf.py` 指令：
+
+| 指令 | 作用 |
+|------|------|
+| `idf.py build` | 編譯（只會重編有改動的檔案，很快） |
+| `idf.py flash` | 燒錄 bootloader + 分割表 + app |
+| `idf.py app-flash` | **只**燒 app（沒改分割表時更快） |
+| `idf.py monitor` | 開啟序列埠監看（`Ctrl+]` 離開） |
+| `idf.py flash monitor` | 燒錄後立刻監看（最常用） |
+| `idf.py menuconfig` | 文字選單調整專案設定（例如 log 等級、Flash 大小） |
+| `idf.py size` | 看韌體佔用的 Flash / RAM 大小 |
+| `idf.py fullclean` | 清掉 build/ 重來（卡住時用） |
+
+> 小技巧：`idf.py monitor` 畫面中按 **`Ctrl+T` 再按 `Ctrl+R`** 可重啟板子重新觀察開機流程。
+
+### 5.2 用日誌除錯（printf 與 ESP_LOGx）
+
+最直接的除錯法就是印出來。本教學用 `printf`；實務上建議用 ESP-IDF 的分級日誌，
+可依等級過濾、附帶模組標籤與時間戳：
+
+```c
+#include "esp_log.h"
+static const char *TAG = "MyApp";
+
+ESP_LOGI(TAG, "資訊：目前數值 = %d", value);   // I=Info
+ESP_LOGW(TAG, "警告：接近上限");               // W=Warn
+ESP_LOGE(TAG, "錯誤：配置失敗");               // E=Error
+```
+
+日誌等級可用 `idf.py menuconfig` →「Component config → Log output」調整。
+
+### 5.3 讀懂當機訊息（Guru Meditation / Backtrace）
+
+ESP32 當機時會印出類似這樣的訊息（本板原廠韌體就曾因**看門狗逾時**當機）：
+
+```
+Guru Meditation Error: Core 0 panic'ed (Interrupt wdt timeout on CPU0)
+Backtrace: 0x420fa067:0x3fcf4820 0x42002e77:0x3fcf4840 ...
+```
+
+- **用 `idf.py monitor` 觀看時，backtrace 會被自動解析成「檔案:行號」**，直接指出出事位置。
+- 若只有一串位址，可用內建解碼器還原：
+  ```bash
+  idf.py monitor            # 最省事，會自動解析
+  # 或手動：
+  xtensa-esp32s3-elf-addr2line -pfiaC -e build/c_lang_esp32s.elf 0x420fa067
+  ```
+- **常見原因**：長時間佔住 CPU（忘了 `vTaskDelay`）、存取空指標、陣列越界、堆疊溢位。
+  本教學的 `app_main` 結尾用 `vTaskDelay` 讓出 CPU，就是為了避免看門狗逾時。
+
+### 5.4 JTAG / GDB 單步除錯（進階）
+
+ESP32-S3 內建 USB-JTAG，可做中斷點、單步、看變數：
+
+```bash
+idf.py openocd              # 一個終端機：啟動 OpenOCD
+idf.py gdb                  # 另一個終端機：啟動 GDB 連上去
+# GDB 內：b app_main 設中斷點、n 單步、p value 印變數、c 繼續
+```
+
+### 5.5 核心傾印（Core Dump）
+
+可在 `menuconfig` 開啟 core dump，當機時把當下狀態存到 Flash，事後用
+`idf.py coredump-info` / `coredump-debug` 分析，適合追查難重現的當機。
+
+---
+
+## 6. 課程與實測結果
 
 以下每一課都附上「C 原始碼」與「實際在 ESP32-S3 上跑出來的輸出」。
 
@@ -368,9 +449,45 @@ arr[10] = 100, arr[99] = 9801
 free 之後剩餘堆積 = 387980 bytes
 ```
 
+### 第 10 課：RGB 硬體範例（控制板載 LED）
+
+前面 9 課都是純 C、把結果印到序列埠；這一課讓 **C 程式直接控制硬體**：透過
+`led_strip` 驅動板上的全彩 LED（WS2812，接在 GPIO48），依序亮紅、綠、藍（各 50% 亮度）。
+
+這也示範了如何使用**第三方元件**：在 `main/idf_component.yml` 宣告
+`espressif/led_strip: ^3.0.0` 後，`idf.py build` 會自動下載到 `managed_components/`。
+
+```c
+#include "led_strip.h"
+#define RGB_GPIO 48    // 板載 RGB LED 腳位（有些板子是 38）
+
+led_strip_config_t strip_cfg = { .strip_gpio_num = RGB_GPIO, .max_leds = 1 };
+led_strip_rmt_config_t rmt_cfg = { .resolution_hz = 10 * 1000 * 1000 };
+
+led_strip_handle_t led;
+ESP_ERROR_CHECK(led_strip_new_rmt_device(&strip_cfg, &rmt_cfg, &led));
+
+led_strip_set_pixel(led, 0, 128, 0, 0);  // set_pixel(燈條, 索引, R, G, B)，0~255
+led_strip_refresh(led);                   // 把顏色送到 LED
+```
+
+**實際輸出：**（同時板上 LED 會亮紅→綠→藍，共 3 輪）
+```
+===== Lesson 10: RGB 硬體範例 =====
+50%R
+50%G
+50%B
+50%R
+50%G
+50%B
+50%R
+50%G
+50%B
+```
+
 ---
 
-## 6. 疑難排解
+## 7. 疑難排解
 
 | 症狀 | 可能原因 / 解法 |
 |------|-----------------|
@@ -383,7 +500,7 @@ free 之後剩餘堆積 = 387980 bytes
 
 ---
 
-## 7. 快速指令參考
+## 8. 快速指令參考
 
 ```bash
 # 環境

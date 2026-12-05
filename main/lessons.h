@@ -11,3 +11,4 @@ void lesson_06_arrays_strings(void);
 void lesson_07_pointers(void);
 void lesson_08_structs(void);
 void lesson_09_memory(void);
+void lesson_10_rgb(void);

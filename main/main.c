@@ -18,6 +18,7 @@ void app_main(void)
     lesson_07_pointers();
     lesson_08_structs();
     lesson_09_memory();
+    lesson_10_rgb();
 
     printf("\n######## 全部範例執行完畢 ########\n");
 

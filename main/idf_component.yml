@@ -1,0 +1,6 @@
+## ESP 元件管理員：宣告第三方相依元件
+dependencies:
+  idf:
+    version: '>=4.1.0'
+  # 板載 RGB LED（WS2812）驅動，第 10 課使用
+  espressif/led_strip: ^3.0.0
