@@ -214,13 +214,26 @@ Backtrace: 0x420fa067:0x3fcf4820 0x42002e77:0x3fcf4840 ...
 
 ### 5.4 JTAG / GDB 單步除錯（進階）
 
-ESP32-S3 內建 USB-JTAG，可做中斷點、單步、看變數：
+ESP32-S3 **內建 USB-JTAG**，可做中斷點、單步、看變數：
 
 ```bash
 idf.py openocd              # 一個終端機：啟動 OpenOCD
 idf.py gdb                  # 另一個終端機：啟動 GDB 連上去
 # GDB 內：b app_main 設中斷點、n 單步、p value 印變數、c 繼續
 ```
+
+> ⚠️ **需要「原生 USB 埠」，不是本教學用的那個序列埠。**
+> 內建 JTAG 走的是 S3 晶片自己的 USB（GPIO19/20），在電腦上會多出一個
+> Espressif 裝置（`lsusb` 可看到 `303a:1001`）。
+>
+> **本機實測**：目前這塊板子只接了 CH9102 序列埠（`1a86:55d3` → `/dev/ttyACM0`），
+> 沒有接原生 USB 埠，所以 `idf.py openocd` 會出現：
+> ```
+> Error: esp_usb_jtag: could not find or open device!
+> ```
+> 解法：把板子上**另一個標示 USB / USB-JTAG 的 Type-C 埠**也接到電腦，待 `lsusb`
+> 出現 `303a:1001` 後再執行即可。若板子沒有引出原生 USB，就只能用 §5.2 的日誌與
+> §5.3 的 backtrace 解析來除錯（這也是本教學在這塊板子上採用的方式）。
 
 ### 5.5 核心傾印（Core Dump）
 
