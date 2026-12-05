@@ -212,28 +212,54 @@ Backtrace: 0x420fa067:0x3fcf4820 0x42002e77:0x3fcf4840 ...
 - **常見原因**：長時間佔住 CPU（忘了 `vTaskDelay`）、存取空指標、陣列越界、堆疊溢位。
   本教學的 `app_main` 結尾用 `vTaskDelay` 讓出 CPU，就是為了避免看門狗逾時。
 
-### 5.4 JTAG / GDB 單步除錯（進階）
+### 5.4 JTAG / GDB 單步除錯（進階，已實測）
 
-ESP32-S3 **內建 USB-JTAG**，可做中斷點、單步、看變數：
+ESP32-S3 **內建 USB-JTAG**，可做中斷點、單步、看變數、讀暫存器。
 
-```bash
-idf.py openocd              # 一個終端機：啟動 OpenOCD
-idf.py gdb                  # 另一個終端機：啟動 GDB 連上去
-# GDB 內：b app_main 設中斷點、n 單步、p value 印變數、c 繼續
+**步驟 0：接上原生 USB 埠**
+內建 JTAG 走的是 S3 晶片自己的 USB（GPIO19/20），**不是**本教學燒錄用的那個序列埠。
+要把板子上**另一個標示 USB / USB-JTAG 的 Type-C 埠**也接到電腦，接上後 `lsusb` 會多出：
+```
+Bus 003 Device 007: ID 303a:1001 Espressif USB JTAG/serial debug unit
 ```
 
-> ⚠️ **需要「原生 USB 埠」，不是本教學用的那個序列埠。**
-> 內建 JTAG 走的是 S3 晶片自己的 USB（GPIO19/20），在電腦上會多出一個
-> Espressif 裝置（`lsusb` 可看到 `303a:1001`）。
->
-> **本機實測**：目前這塊板子只接了 CH9102 序列埠（`1a86:55d3` → `/dev/ttyACM0`），
-> 沒有接原生 USB 埠，所以 `idf.py openocd` 會出現：
-> ```
-> Error: esp_usb_jtag: could not find or open device!
-> ```
-> 解法：把板子上**另一個標示 USB / USB-JTAG 的 Type-C 埠**也接到電腦，待 `lsusb`
-> 出現 `303a:1001` 後再執行即可。若板子沒有引出原生 USB，就只能用 §5.2 的日誌與
-> §5.3 的 backtrace 解析來除錯（這也是本教學在這塊板子上採用的方式）。
+**步驟 1：開放 USB 權限（一次即可）**
+這個原生 USB 裝置預設屬 root、一般使用者不可寫，OpenOCD 會報
+`libusb_open() failed with LIBUSB_ERROR_ACCESS`。加一條 udev 規則即可解決：
+```bash
+echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE="0666"' \
+  | sudo tee /etc/udev/rules.d/99-esp32-jtag.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
+# 確認裝置變成 crw-rw-rw-（結尾有 rw）即可
+```
+
+**步驟 2：啟動 OpenOCD（開一個終端機）**
+```bash
+idf.py openocd      # 看到 "Listening on port 3333 for gdb connections" 代表連上了
+```
+
+**步驟 3：用 GDB 連上去設中斷點（另開一個終端機）**
+```bash
+idf.py gdb          # 會自動載入 build/c_lang_esp32s.elf 並連到 :3333
+# GDB 內常用指令：
+#   hb app_main     設硬體中斷點
+#   c               繼續執行（會停在中斷點）
+#   bt              看呼叫堆疊
+#   n               單步（不進入函式）
+#   p value         印變數
+```
+
+**本機實測結果**（已在這塊板子上成功執行）：命中 `app_main` 中斷點、印出呼叫堆疊、單步前進：
+```
+Thread 2 "main" hit Breakpoint 1, app_main () at .../main/main.c:10
+10          printf("\n######## C 語言教學 @ ESP32-S3 開始 ########\n");
+#0  app_main () at .../main/main.c:10
+#1  0x42017c32 in main_task (args=0x0) at .../freertos/app_startup.c:215
+#2  0x4037b4b0 in vPortTaskWrapper (...) at .../xtensa/port.c:143
+$1 = 0x42009c7f          # PC 暫存器
+# 單步兩次後：
+13          lesson_02_arithmetic();
+```
 
 ### 5.5 核心傾印（Core Dump）
 
@@ -510,6 +536,8 @@ led_strip_refresh(led);                   // 把顏色送到 LED
 | `idf.py` 找不到指令 | 忘了先 `. ~/esp/esp-idf/export.sh` |
 | 編譯出現找不到標頭檔 | 檢查 `main/CMakeLists.txt` 的 `SRCS` 是否列到該 `.c` 檔 |
 | 一直重開機 / 看到 `Interrupt wdt timeout` | 程式長時間佔住 CPU，記得用 `vTaskDelay` 讓出 CPU |
+| JTAG `LIBUSB_ERROR_ACCESS` | 原生 USB 裝置權限不足，加 §5.4 步驟 1 的 udev 規則（`MODE="0666"`） |
+| `esp_usb_jtag: could not find or open device` | 沒接原生 USB 埠，或 `lsusb` 看不到 `303a:1001`（見 §5.4 步驟 0） |
 
 ---
 
